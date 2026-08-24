@@ -84,7 +84,7 @@ public class DiagnosticsActivity extends AppCompatActivity {
         sb.append("Board: ").append(Build.BOARD).append('\n');
         sb.append("Android: ").append(Build.VERSION.RELEASE)
                 .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
-        sb.append("ABI: ").append(String.join(", ", Build.SUPPORTED_ABIS)).append('\n');
+        sb.append("ABI: ").append(android.text.TextUtils.join(", ", Build.SUPPORTED_ABIS)).append('\n');
 
         sb.append("\n[App]\n");
         try {

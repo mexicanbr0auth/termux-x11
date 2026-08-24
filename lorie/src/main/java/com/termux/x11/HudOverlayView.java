@@ -2,6 +2,8 @@ package com.termux.x11;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -191,12 +193,14 @@ public class HudOverlayView extends View {
     private void sampleBatteryTemp() {
         long now = System.currentTimeMillis();
         if (now - lastBatteryReadMs < 5000)
-            return; // BatteryManager polls are not free; a second-resolution value is plenty.
+            return; // battery polls are not free; a second-resolution value is plenty.
         lastBatteryReadMs = now;
-        BatteryManager bm = (BatteryManager) getContext().getSystemService(Context.BATTERY_SERVICE);
-        if (bm != null) {
-            int tenths = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_TEMPERATURE);
-            batteryTemp = tenths > 0 ? tenths / 10f : -1f;
+        // BATTERY_PROPERTY_TEMPERATURE is not in the public android.jar; the sticky
+        // ACTION_BATTERY_CHANGED broadcast is the guaranteed-public way to read it.
+        Intent intent = getContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (intent != null) {
+            int tenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+            batteryTemp = tenths != Integer.MIN_VALUE ? tenths / 10f : -1f;
         }
     }
 
