@@ -223,6 +223,13 @@ static ANativeWindow* createDefaultWindow(JNIEnv* env) {
     return ANativeWindow_fromSurface(env, surface);
 }
 
+// Fork: live rendering statistics (read by the HUD from the UI thread) and backend/pacing
+// setters reachable through JNI. Defined before Renderer::init/initThread, which register
+// and consult primaryRenderer.
+static pthread_mutex_t statsMutex = PTHREAD_MUTEX_INITIALIZER;
+static lorie_render_stats renderStats = {};
+static Renderer* primaryRenderer = nullptr; // The one LorieView instance owning the display.
+
 void* Renderer::initThread() {
     if (jvm->AttachCurrentThread(&rendererEnv, nullptr) != JNI_OK) {
         log("Failed to attach renderer thread to JVM");
@@ -551,10 +558,6 @@ void rendererTestCapabilities(int* legacy_drawing, int* gpu_present_disabled) {
 // Fork: live rendering statistics (read by the HUD from the UI thread) and
 // backend/pacing setters reachable through JNI.
 // ---------------------------------------------------------------------------
-
-static pthread_mutex_t statsMutex = PTHREAD_MUTEX_INITIALIZER;
-static lorie_render_stats renderStats = {};
-static Renderer* primaryRenderer = nullptr; // The one LorieView instance owning the display.
 
 static const char* backendDisplayName(int mode, bool software) {
     if (software)
