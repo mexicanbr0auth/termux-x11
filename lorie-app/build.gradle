@@ -5,6 +5,11 @@ android {
     namespace 'com.termux.x11.app'
     compileSdkVersion 34
     ndkVersion termuxX11NdkVersion
+    lint {
+        // Fork CI builds unsigned release APKs; lint-vital on the release path is not
+        // a gate we need and its toolchain is fragile across AGP/Kotlin upgrades.
+        checkReleaseBuilds false
+    }
     defaultConfig {
         applicationId "com.termux.x11"
         minSdkVersion 24
