@@ -113,6 +113,19 @@ typedef struct {
     void *mem;
 } LoriePixmapPriv;
 
+// Fork: applies the rendering backend preference pushed by the Android app (EVENT_SERVER_CONFIG).
+// -1 means "keep the value chosen by rendererTestCapabilities()". Overrides affect pixmaps
+// created from now on: the root buffer is recreated on the next resolution change or client
+// reconnect, so a mode switch becomes visible then. No root privileges involved.
+void lorieApplyServerConfig(int legacyDrawing, int gpuPresentDisabled) {
+    if (legacyDrawing >= 0) {
+        dprintf(2, "Xlorie: server config override: legacyDrawing=%d\n", legacyDrawing);
+        pvfb->root.legacyDrawing = legacyDrawing ? TRUE : FALSE;
+    }
+    if (gpuPresentDisabled >= 0)
+        pvfb->gpuPresentDisabled = gpuPresentDisabled ? TRUE : FALSE;
+}
+
 #define LORIE_PIXMAP_PRIV_FROM_PIXMAP(pixmap) (pixmap ? ((LoriePixmapPriv*) exaGetPixmapDriverPrivate(pixmap)) : NULL)
 #define LORIE_BUFFER_FROM_PIXMAP(pixmap) (pixmap ? ((LoriePixmapPriv*) exaGetPixmapDriverPrivate(pixmap))->buffer : NULL)
 
@@ -830,7 +843,6 @@ void InitOutput(ScreenInfo * screen_info, int argc, char **argv) {
     rendererTestCapabilities(&pvfb->root.legacyDrawing, &pvfb->gpuPresentDisabled);
     xorgGlxCreateVendor();
     lorieInitClipboard();
-
     if (-1 == AddScreen(lorieScreenInit, argc, argv)) {
         FatalError("Couldn't add screen\n");
     }

@@ -44,8 +44,68 @@ bool lorieConnectionAlive(void);
 extern bool lorieDebugEnabled; // Set in activity.cpp's startLogcat, only called when TERMUX_X11_DEBUG=1.
 void lorieSetRendererWakeupCond(int fd);
 void lorieSetCursorVisible(Bool visible);
+// Called on the X server side when the Android app pushes the user's rendering backend
+// preference over the connection socket (EVENT_SERVER_CONFIG). -1 keeps the auto-detected value.
+void lorieApplyServerConfig(int legacyDrawing, int gpuPresentDisabled);
 
 __unused void rendererTestCapabilities(int* legacy_drawing, int* gpu_present_disabled);
+
+/*
+ * Renderer backend selection.
+ * The X server and the renderer are separate processes sharing frame content through
+ * LorieBuffers (AHardwareBuffer = native zero-copy GPU path, or memfd = legacy CPU upload path).
+ * The composition itself always runs in the renderer process; these modes control how:
+ *
+ *  - LORIE_RENDERER_AUTO     keep the current behaviour: GLES2 composition when EGL works,
+ *                            automatic capability detection decides buffer sharing.
+ *  - LORIE_RENDERER_NATIVE   force the native path: ask the X server for AHardwareBuffer-backed
+ *                            pixmaps (zero-copy GPU textures), refuse the legacy fallback.
+ *  - LORIE_RENDERER_SOFTWARE force software rendering end to end: ask the X server for plain
+ *                            memfd pixmaps and draw them with CPU blits when even GLES is
+ *                            unavailable.
+ * Vulkan is detected and reported by gpudetect.c but cannot replace composition here without
+ * rewriting the whole cross-process buffer protocol around EGL images; see FORK.md.
+ */
+typedef enum {
+    LORIE_RENDERER_AUTO __unused = 0,
+    LORIE_RENDERER_NATIVE,
+    LORIE_RENDERER_GLES,
+    LORIE_RENDERER_VULKAN,
+    LORIE_RENDERER_SOFTWARE,
+} lorie_renderer_backend;
+
+/* Frame pacing modes, matching res/values/arrays.xml renderPacingValues. */
+typedef enum {
+    LORIE_PACING_AUTO __unused = 0,
+    LORIE_PACING_VSYNC,
+    LORIE_PACING_ADAPTIVE,
+    LORIE_PACING_IMMEDIATE,
+} lorie_frame_pacing;
+
+void rendererSetBackend(int backend);
+void rendererSetFramePacing(int mode);
+void rendererSetFpsLimit(int fps);
+/* Fills a caller-provided buffer with a JSON diagnostics report (GPU/Vulkan/EGL/GLES/CPU).
+ * Returns the number of bytes written (excluding the terminator), or -1 if detection never ran. */
+int gpuDetectGetJson(char* out, size_t outSize);
+/* Runs detection once; safe to call from any thread, subsequent calls are no-ops. */
+void gpuDetectRun(void);
+/* Feeds EGL/GLES strings captured by the renderer thread (requires a current GL context)
+ * into the diagnostics storage. All pointers may be NULL; copies are made. */
+void gpudetectSetGlInfo(const char* eglVersion, const char* eglVendor, const char* eglClientApis,
+                        const char* eglExtensions, const char* glRenderer, const char* glVendor,
+                        const char* glVersion, const char* glslVersion, const char* glExtensions);
+
+/* Live rendering statistics for the HUD, updated by the renderer thread and read from Java. */
+typedef struct {
+    float fps;
+    float avgFrameMs;
+    unsigned long long totalFrames;
+    int backend;                 /* resolved lorie_renderer_backend value */
+    int softwareActive;          /* CPU fallback path is in use right now */
+    char backendName[24];
+} lorie_render_stats;
+void lorieGetRenderStats(lorie_render_stats* out);
 
 static inline __always_inline void lorie_mutex_lock(pthread_mutex_t* mutex, pid_t* lockingPid) {
     // Unfortunately there is no robust mutexes in bionic.
@@ -109,6 +169,7 @@ typedef enum {
     EVENT_RENDERER_WAKEUP_COND,
     EVENT_GPU_COPY_DONE,
     EVENT_LOCK_KEYS_STATE,
+    EVENT_SERVER_CONFIG,
 } eventType;
 
 typedef union {
@@ -164,6 +225,11 @@ typedef union {
         uint8_t t;
         uint8_t state; // bit0 = Caps Lock, bit1 = Num Lock, bit2 = Scroll Lock
     } lockKeysState;
+    struct {
+        uint8_t t;
+        int8_t legacyDrawing;       // -1 = keep auto-detected value
+        int8_t gpuPresentDisabled;  // -1 = keep auto-detected value
+    } serverConfig;
 } lorieEvent;
 
 typedef struct { int16_t x1, y1, x2, y2; } LorieGpuCopyRect;
@@ -314,6 +380,15 @@ struct Renderer {
 
     volatile int* connFdPtr = nullptr;
 
+    // Fork: rendering backend / frame pacing controls. Written from the GUI thread, read on the
+    // renderer thread; plain volatiles are enough for these single-word values.
+    volatile jint backendMode = LORIE_RENDERER_AUTO;
+    volatile jint framePacingMode = LORIE_PACING_AUTO;
+    volatile jint fpsLimit = 0;          // 0 = unlimited
+    volatile bool pacingChanged = false; // swap interval must be reapplied on the GL thread
+    bool softwareActive = false;         // CPU fallback path in use (no usable EGL context)
+    bool softwareWaitingForBuffers = false; // drawRequested set but buffer absent/mismatched yet
+
     void init(JNIEnv* env);
     void destroy();
     void* initThread();
@@ -327,6 +402,9 @@ struct Renderer {
     void setWindow(JNIEnv* env, jobject jsfc);
     void setViewport(int x, int y, int w, int h, int ew, int eh, int hidden);
     void setZoom(int percent);
+    void setBackend(int mode);
+    void setFramePacing(int mode);
+    void setFpsLimit(int fps);
     void releaseWinAndSurface(ANativeWindow** anw, EGLSurface* esfc);
     void refreshContext();
     LorieBuffer* findBufferWithRetry(uint64_t id);
@@ -335,6 +413,12 @@ struct Renderer {
     void redrawLocked(bool* waitingForBuffers);
     bool shouldWait(bool* waitingForBuffers);
     void threadLoop();
+    void applyFramePacing();
+    void limitFrameRate();
+    void* enterSoftwareMode(const char* reason); // switches to and runs the CPU fallback loop
+    void* softwareLoop(); // never returns normally; replaces threadLoop when no GL is available
+    bool softwareShouldWait();
+    void softwareDraw();
     void bindTexture(GLuint id) const;
     void notifyGpuCopyDone() const;
     void reportViewport(int dstX, int dstY, int dstW, int dstH, float left, float top, float width, float height);

@@ -35,6 +35,7 @@ import android.view.inputmethod.SurroundingText;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.math.MathUtils;
 
 import com.termux.x11.input.InputStub;
@@ -389,6 +390,14 @@ public class LorieView extends SurfaceView implements InputStub {
             }
         }
 
+        // Fork: render scale renders the X screen at a fraction of the chosen resolution and
+        // lets the renderer upscale it back to the surface, trading sharpness for speed.
+        int renderScale = prefs.renderScale.get();
+        if (renderScale > 0 && renderScale != 100) {
+            w = Math.max(64, w * renderScale / 100);
+            h = Math.max(64, h * renderScale / 100);
+        }
+
         if (prefs.adjustResolution.get() && ((width < height && w > h) || (width > height && w < h)))
             setCvtDimensions(h, w);
         else
@@ -462,6 +471,12 @@ public class LorieView extends SurfaceView implements InputStub {
     /** Aspect ratio of the X screen, null if its size is not known yet. */
     public Rational getScreenAspectRatio() {
         return p.x == 0 || p.y == 0 ? null : new Rational(p.x, p.y);
+    }
+
+    /** Fork: current X screen size for the HUD/diagnostics, null before the first layout. */
+    @Nullable
+    public Point getScreenSize() {
+        return p.x > 0 && p.y > 0 ? new Point(p.x, p.y) : null;
     }
 
     /** Height of the picture the soft keyboard covers instead of the picture being shrunk for it. */
@@ -599,7 +614,42 @@ public class LorieView extends SurfaceView implements InputStub {
         hardwareKbdScancodesWorkaround = p.hardwareKbdScancodesWorkaround.get();
         clipboardSyncEnabled = p.clipboardEnable.get();
         setClipboardSyncEnabled(mNativeContext, clipboardSyncEnabled, clipboardSyncEnabled);
+        applyRenderingPreferences(p);
         TouchInputHandler.refreshInputDevices();
+    }
+
+    /** Fork: pushes backend/pacing/FPS-cap preferences down into the renderer and the X server. */
+    private void applyRenderingPreferences(Prefs p) {
+        String backend = p.renderBackend.get();
+
+        setRenderBackend(mNativeContext, RenderBackendPolicy.backendModeFor(backend));
+        // The X server process must agree on the buffer type: Native forces AHardwareBuffer
+        // pixmaps (zero-copy), Software forces memfd pixmaps (CPU-readable), Auto/GLES keep the
+        // auto-detected behaviour. Applied on resolution change or reconnect.
+        sendServerConfig(mNativeContext,
+                RenderBackendPolicy.serverLegacyDrawingFor(backend),
+                -1);
+
+        setFramePacing(mNativeContext, RenderBackendPolicy.pacingModeFor(p.framePacing.get()));
+        setFpsLimit(mNativeContext, resolveFpsLimit(p));
+    }
+
+    /** FPS cap; Adaptive pacing defaults to half of the real display refresh rate when unset. */
+    private int resolveFpsLimit(Prefs p) {
+        String value = p.fpsLimit.get();
+        int limit;
+        try {
+            limit = "off".equals(value) ? 0 : Integer.parseInt(value);
+        } catch (NumberFormatException ignored) {
+            limit = 0;
+        }
+        if ("adaptive".equals(p.framePacing.get())) {
+            int refresh = getDisplay() != null ? (int) getDisplay().getRefreshRate() : 60;
+            int adaptiveDefault = Math.max(30, refresh / 2);
+            if (limit <= 0 || limit > adaptiveDefault)
+                limit = adaptiveDefault;
+        }
+        return MathUtils.clamp(limit, 0, 360);
     }
 
     // It is used in native code
@@ -753,6 +803,17 @@ public class LorieView extends SurfaceView implements InputStub {
 
     public boolean requestConnection() { return requestConnection(mNativeContext); }
     @CriticalNative private static native boolean requestConnection(long ptr);
+
+    // Fork: rendering backend / pacing / diagnostics entry points.
+    @FastNative private native void setRenderBackend(long ptr, int mode);
+    @FastNative private native void setFramePacing(long ptr, int mode);
+    @FastNative private native void setFpsLimit(long ptr, int fps);
+    @FastNative private native void sendServerConfig(long ptr, int legacyDrawing, int gpuPresentDisabled);
+    public static native String getNativeDiagnostics();
+    public static native float getRendererFps();
+    public static native float getRendererAvgFrameMs();
+    public static native long getRendererTotalFrames();
+    public static native String getRendererBackendName();
 
     @CriticalNative public static native long getLastInputTimestamp();
     @CriticalNative public static native void markUserActivity();

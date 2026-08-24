@@ -471,6 +471,30 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, __unused void *reserved) {
                 auto* r = (LorieViewResources*) ptr;
                 sendEvent(r, .lockKeysState = { .t = EVENT_LOCK_KEYS_STATE, .state = (uint8_t) state });
             }},
+            // Fork: pushes the user's rendering backend preference to the X server process.
+            // Takes effect when the root buffer is next (re)created - on resolution change or
+            // reconnect. Values are tri-state: -1 keeps the auto-detected behaviour.
+            {"sendServerConfig", "(JII)V", (void *) +[](__unused JNIEnv *env, __unused jobject thiz, jlong ptr, jint legacyDrawing, jint gpuPresentDisabled) {
+                auto* r = (LorieViewResources*) ptr;
+                sendEvent(r, .serverConfig = { .t = EVENT_SERVER_CONFIG,
+                                               .legacyDrawing = (int8_t) legacyDrawing,
+                                               .gpuPresentDisabled = (int8_t) gpuPresentDisabled });
+            }},
+            {"setRenderBackend", "(JI)V", (void *) +[](__unused JNIEnv *env, __unused jobject thiz, jlong ptr, jint mode) {
+                auto* r = (LorieViewResources*) ptr;
+                if (!r || r->destroyed) return;
+                r->renderer.setBackend(mode);
+            }},
+            {"setFramePacing", "(JI)V", (void *) +[](__unused JNIEnv *env, __unused jobject thiz, jlong ptr, jint mode) {
+                auto* r = (LorieViewResources*) ptr;
+                if (!r || r->destroyed) return;
+                r->renderer.setFramePacing(mode);
+            }},
+            {"setFpsLimit", "(JI)V", (void *) +[](__unused JNIEnv *env, __unused jobject thiz, jlong ptr, jint fps) {
+                auto* r = (LorieViewResources*) ptr;
+                if (!r || r->destroyed) return;
+                r->renderer.setFpsLimit(fps);
+            }},
             {"sendKeyEvent", "(JIIZ)Z", (void *) +[](__unused JNIEnv* env, __unused jobject cls, jlong ptr, jint scan_code, jint key_code, jboolean key_down) -> jboolean {
                 lastInputTimestampMs = nowMs();
                 auto* r = (LorieViewResources*) ptr;
@@ -487,6 +511,33 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, __unused void *reserved) {
             }},
             {"markUserActivity", "()V", (void *) +[](__unused JNIEnv* env, __unused jclass clazz) {
                 lastInputTimestampMs = nowMs();
+            }},
+            // Fork: diagnostics & HUD data sources (static, no view instance required).
+            {"getNativeDiagnostics", "()Ljava/lang/String;", (void *) +[](JNIEnv* env, __unused jclass clazz) -> jstring {
+                char buf[16384];
+                gpuDetectRun();
+                int len = gpuDetectGetJson(buf, sizeof(buf));
+                return env->NewStringUTF(len >= 0 ? buf : "{\"error\":\"detection unavailable\"}");
+            }},
+            {"getRendererFps", "()F", (void *) +[](__unused JNIEnv* env, __unused jclass clazz) -> jfloat {
+                lorie_render_stats stats;
+                lorieGetRenderStats(&stats);
+                return stats.fps;
+            }},
+            {"getRendererAvgFrameMs", "()F", (void *) +[](__unused JNIEnv* env, __unused jclass clazz) -> jfloat {
+                lorie_render_stats stats;
+                lorieGetRenderStats(&stats);
+                return stats.avgFrameMs;
+            }},
+            {"getRendererTotalFrames", "()J", (void *) +[](__unused JNIEnv* env, __unused jclass clazz) -> jlong {
+                lorie_render_stats stats;
+                lorieGetRenderStats(&stats);
+                return (jlong) stats.totalFrames;
+            }},
+            {"getRendererBackendName", "()Ljava/lang/String;", (void *) +[](JNIEnv* env, __unused jclass clazz) -> jstring {
+                lorie_render_stats stats;
+                lorieGetRenderStats(&stats);
+                return env->NewStringUTF(stats.backendName[0] ? stats.backendName : "unknown");
             }},
     };
     vm->AttachCurrentThread(&env, nullptr);

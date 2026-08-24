@@ -53,6 +53,8 @@ jobs:
 
     - name: Build
       run: ./gradlew assembleDebug
+    - name: Unit tests
+      run: ./gradlew :lorie:testDebugUnitTest
     - name: Store app-universal-debug
       uses: actions/upload-artifact@v7
       with:
@@ -64,6 +66,24 @@ jobs:
       with:
         name: termux-x11-sharedUid-debug
         path: ./lorie-app/build/outputs/apk/sharedUid/debug/termux-x11-universal-sharedUid-debug.apk
+
+    - name: Build release (unsigned)
+      run: ./gradlew assembleRelease
+
+    - name: Store app-universal-release APK
+      uses: actions/upload-artifact@v7
+      with:
+        name: termux-x11-universal-release-unsigned
+        path: |
+          ./lorie-app/build/outputs/apk/standalone/release/*universal-release*.apk
+          ./lorie-app/build/outputs/apk/sharedUid/release/*universal*sharedUid*release*.apk
+
+    - name: Store unit test results
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: lorie-unit-test-results
+        path: ./lorie/build/test-results/**/*.xml
 
     - name: Store companion package
       uses: actions/upload-artifact@v7
