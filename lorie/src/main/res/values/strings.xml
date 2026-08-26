@@ -60,6 +60,8 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="lorie_pref_hudPosition">HUD position</string>
     <string name="lorie_pref_hudSize">HUD text size</string>
     <string name="lorie_pref_hudTransparency">HUD opacity, %</string>
+    <string name="lorie_pref_hudControlsEnabled">HUD profile controls</string>
+    <string name="lorie_pref_hudControlsEnabled_summary">Floating panel with Game/PC/FPS profile buttons for quick switching.</string>
     <string name="lorie_pref_sessions">Sessions</string>
     <string name="lorie_pref_open_sessions_manager">Open sessions manager</string>
     <string name="lorie_pref_sessions_hint">A session is a named snapshot of your rendering, output and input settings. Apply it any time; long-press to delete. Quick preset buttons apply the built-in performance profiles.</string>

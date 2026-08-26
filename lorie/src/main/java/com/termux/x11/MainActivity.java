@@ -269,6 +269,15 @@ public class MainActivity extends AppCompatActivity {
         initStylusAuxButtons();
         initMouseAuxButtons();
 
+        // HUD Controls panel (floating profile switcher)
+        hudControlsView = new HudControlsView(this);
+        ((FrameLayout) findViewById(android.R.id.content)).addView(hudControlsView,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.END | Gravity.CENTER_VERTICAL));
+        hudControlsView.refreshVisibility();
+
         if (SDK_INT >= VERSION_CODES.TIRAMISU
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PERMISSION_GRANTED
                 && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
@@ -693,6 +702,20 @@ public class MainActivity extends AppCompatActivity {
         orientationListener.enable();
         setTerminalToolbarView();
         getLorieView().requestFocus();
+
+        if (hudControlsView != null)
+            hudControlsView.refreshVisibility();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (hudControlsView != null) {
+            if (requestCode == 1001)
+                hudControlsView.onExportResult(resultCode, data);
+            else if (requestCode == 1002)
+                hudControlsView.onImportResult(resultCode, data);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -700,6 +723,7 @@ public class MainActivity extends AppCompatActivity {
     // -----------------------------------------------------------------------
 
     private HudOverlayView hudOverlay = null;
+    private HudControlsView hudControlsView = null;
     private static final String GAME_MODE_SNAPSHOT_PROFILE = "_pre_gamemode";
 
     /** Attaches/detaches and reconfigures the real-measurements HUD overlay over the surface. */

@@ -32,6 +32,7 @@
         <ListPreference app:key="hudPosition" app:defaultValue="topLeft" app:entries="@array/hudPositionEntries" app:entryValues="@array/hudPositionValues" />
         <ListPreference app:key="hudSize" app:defaultValue="medium" app:entries="@array/hudSizeEntries" app:entryValues="@array/hudSizeValues" />
         <SeekBarPreference app:key="hudTransparency" app:defaultValue="80" app:min="20" android:max="100" app:seekBarIncrement="5" app:showSeekBarValue="true" app:updatesContinuously="true" />
+        <SwitchPreferenceCompat app:key="hudControlsEnabled" app:defaultValue="false" />
     </PreferenceScreen>
     <PreferenceScreen app:key="sessions">
         <Preference app:key="openSessionsManager" app:title="@string/lorie_pref_open_sessions_manager">
