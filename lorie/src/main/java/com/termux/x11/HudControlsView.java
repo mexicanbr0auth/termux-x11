@@ -169,11 +169,12 @@ public class HudControlsView extends FrameLayout {
         handle = new View(getContext());
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xCC333333);
-        bg.setStroke(dp(2), 0xFF888888);
+        bg.setColor(0xDD4488FF);
+        bg.setStroke(dp(2), 0xFFFFFFFF);
         handle.setBackground(bg);
-        handle.setLayoutParams(new LayoutParams(dp(36), dp(36)));
+        handle.setLayoutParams(new LayoutParams(dp(44), dp(44)));
         handle.setContentDescription("HUD Controls");
+        handle.setAlpha(0.85f);
 
         LayoutParams lp = (LayoutParams) handle.getLayoutParams();
         lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;

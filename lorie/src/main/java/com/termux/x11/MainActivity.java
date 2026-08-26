@@ -679,6 +679,8 @@ public class MainActivity extends AppCompatActivity {
         showStylusAuxButtons(prefs.showStylusClickOverride.get());
 
         updateHudOverlay();
+        if (hudControlsView != null)
+            hudControlsView.refreshVisibility();
 
         getTerminalToolbarViewPager().setAlpha(isInPictureInPictureMode ? 0.f : ((float) prefs.opacityEKBar.get())/100);
 
