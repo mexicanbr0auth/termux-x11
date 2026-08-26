@@ -7,6 +7,8 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <dirent.h>
 #include <cerrno>
 #include <jni.h>
 #include <android/looper.h>
@@ -538,6 +540,130 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, __unused void *reserved) {
                 lorie_render_stats stats;
                 lorieGetRenderStats(&stats);
                 return env->NewStringUTF(stats.backendName[0] ? stats.backendName : "unknown");
+            }},
+            // ── Fork: live system info ──────────────────────────────────────────
+            {"getSystemInfoJson", "()Ljava/lang/String;", (void *) +[](JNIEnv* env, __unused jclass clazz) -> jstring {
+                char buf[16384];
+                gpuDetectRun();
+                int len = gpuDetectGetJson(buf, sizeof(buf));
+                return env->NewStringUTF(len >= 0 ? buf : "{\"error\":\"detection unavailable\"}");
+            }},
+            {"getCpuUsagePercent", "()F", (void *) +[](__unused JNIEnv* env, __unused jclass clazz) -> jfloat {
+                // Read aggregate CPU usage from /proc/stat
+                FILE* f = fopen("/proc/stat", "r");
+                if (!f) return 0.f;
+                long user, nice, sys, idle, iowait, irq, softirq;
+                if (fscanf(f, "cpu %ld %ld %ld %ld %ld %ld %ld", &user, &nice, &sys, &idle, &iowait, &irq, &softirq) < 4) {
+                    fclose(f);
+                    return 0.f;
+                }
+                fclose(f);
+                long total = user + nice + sys + idle + iowait + irq + softirq;
+                long active = total - idle - iowait;
+                return total > 0 ? (float) active / (float) total * 100.f : 0.f;
+            }},
+            {"getProcessList", "()Ljava/lang/String;", (void *) +[](JNIEnv* env, __unused jclass clazz) -> jstring {
+                DIR* proc = opendir("/proc");
+                if (!proc) return env->NewStringUTF("[]");
+
+                size_t off = 0;
+                char buf[32768];
+                buf[0] = '[';
+                off = 1;
+
+                struct dirent* entry;
+                while ((entry = readdir(proc)) != NULL) {
+                    // Only numeric entries are PIDs
+                    int pid = atoi(entry->d_name);
+                    if (pid <= 0) continue;
+
+                    // Read cmdline
+                    char cmdPath[64];
+                    snprintf(cmdPath, sizeof(cmdPath), "/proc/%d/cmdline", pid);
+                    FILE* f = fopen(cmdPath, "r");
+                    if (!f) continue;
+                    char cmdline[256] = {0};
+                    size_t n = fread(cmdline, 1, sizeof(cmdline) - 1, f);
+                    fclose(f);
+                    if (n == 0) continue;
+
+                    // Replace null bytes with spaces (cmdline uses \0 as separator)
+                    for (size_t i = 0; i < n; i++)
+                        if (cmdline[i] == '\0') cmdline[i] = ' ';
+
+                    // Read RSS from /proc/[pid]/status
+                    char statPath[64];
+                    snprintf(statPath, sizeof(statPath), "/proc/%d/status", pid);
+                    f = fopen(statPath, "r");
+                    long rssKB = 0;
+                    if (f) {
+                        char line[256];
+                        while (fgets(line, sizeof(line), f)) {
+                            if (sscanf(line, "VmRSS: %ld kB", &rssKB) == 1) break;
+                        }
+                        fclose(f);
+                    }
+
+                    // Read utime+stime from /proc/[pid]/stat (field 14+15)
+                    long cpuTicks = 0;
+                    snprintf(statPath, sizeof(statPath), "/proc/%d/stat", pid);
+                    f = fopen(statPath, "r");
+                    if (f) {
+                        char line[4096];
+                        if (fgets(line, sizeof(line), f)) {
+                            // Skip past comm field (which can contain spaces/parens)
+                            char* p = strrchr(line, ')');
+                            if (p) {
+                                unsigned long utime = 0, stime = 0;
+                                // fields after ')' are: state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime ...
+                                // field 14 = utime (index 12 after ')'), field 15 = stime (index 13 after ')')
+                                char* token = p + 2; // skip ') '
+                                for (int i = 0; i < 11 && token; i++)
+                                    token = strchr(token + 1, ' ');
+                                if (token) {
+                                    utime = strtoul(token + 1, &token, 10);
+                                    stime = strtoul(token + 1, NULL, 10);
+                                    cpuTicks = (long)(utime + stime);
+                                }
+                            }
+                        }
+                        fclose(f);
+                    }
+
+                    // Escape cmdline for JSON
+                    char escaped[512] = {0};
+                    size_t ei = 0;
+                    for (size_t i = 0; i < strlen(cmdline) && ei + 6 < sizeof(escaped); i++) {
+                        char c = cmdline[i];
+                        if (c == '"') { escaped[ei++] = '\\'; escaped[ei++] = '"'; }
+                        else if (c == '\\') { escaped[ei++] = '\\'; escaped[ei++] = '\\'; }
+                        else if (c < 0x20) { /* skip control chars */ }
+                        else escaped[ei++] = c;
+                    }
+
+                    if (off + 512 < sizeof(buf)) {
+                        off += (size_t) snprintf(buf + off, sizeof(buf) - off,
+                            "%s{\"pid\":%d,\"cmd\":\"%s\",\"rssKB\":%ld,\"cpuTicks\":%ld}",
+                            off > 1 ? "," : "", pid, escaped, rssKB, cpuTicks);
+                    }
+                }
+                closedir(proc);
+
+                if (off + 1 < sizeof(buf))
+                    buf[off++] = ']';
+                buf[off] = 0;
+
+                return env->NewStringUTF(buf);
+            }},
+            {"getProcessCount", "()I", (void *) +[](__unused JNIEnv* env, __unused jclass clazz) -> jint {
+                DIR* proc = opendir("/proc");
+                if (!proc) return 0;
+                int count = 0;
+                struct dirent* entry;
+                while ((entry = readdir(proc)) != NULL)
+                    if (atoi(entry->d_name) > 0) count++;
+                closedir(proc);
+                return count;
             }},
     };
     vm->AttachCurrentThread(&env, nullptr);

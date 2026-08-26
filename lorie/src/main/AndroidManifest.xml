@@ -57,6 +57,11 @@
             android:theme="@style/Theme.AppCompat.DayNight"
             android:label="@string/lorie_pref_sessions"
             android:exported="false" />
+        <activity
+            android:name=".TaskManagerActivity"
+            android:theme="@style/Theme.AppCompat.DayNight"
+            android:label="@string/lorie_pref_task_manager"
+            android:exported="false" />
 	    <meta-data android:name="android.allow_multiple_resumed_activities" android:value="true" />
 
         <service android:name=".utils.KeyInterceptor"

@@ -36,9 +36,13 @@ public final class HudConfig {
     public static final String FIELD_BACKEND = "backend";
     public static final String FIELD_RESOLUTION = "resolution";
     public static final String FIELD_CPU = "cpuUsage";
+    public static final String FIELD_CPU_FREQ = "cpuFreq";
+    public static final String FIELD_CPU_TEMP = "cpuTemp";
     public static final String FIELD_RAM = "ram";
     public static final String FIELD_BATTERY_TEMP = "batteryTemp";
+    public static final String FIELD_GPU_TEMP = "gpuTemp";
     public static final String FIELD_TOTAL_FRAMES = "totalFrames";
+    public static final String FIELD_PROCS = "processCount";
 
     private HudConfig() {}
 
@@ -57,12 +61,17 @@ public final class HudConfig {
                 fields.add(FIELD_BACKEND);
                 fields.add(FIELD_RESOLUTION);
                 fields.add(FIELD_CPU);
+                fields.add(FIELD_CPU_FREQ);
                 fields.add(FIELD_RAM);
+                fields.add(FIELD_GPU_TEMP);
+                fields.add(FIELD_BATTERY_TEMP);
                 break;
             case MODE_GAMING:
                 fields.add(FIELD_FPS);
                 fields.add(FIELD_FRAMETIME);
                 fields.add(FIELD_BACKEND);
+                fields.add(FIELD_CPU_FREQ);
+                fields.add(FIELD_GPU_TEMP);
                 fields.add(FIELD_BATTERY_TEMP);
                 break;
             case MODE_DIAGNOSTICS:
@@ -72,8 +81,12 @@ public final class HudConfig {
                 fields.add(FIELD_RESOLUTION);
                 fields.add(FIELD_TOTAL_FRAMES);
                 fields.add(FIELD_CPU);
+                fields.add(FIELD_CPU_FREQ);
+                fields.add(FIELD_CPU_TEMP);
                 fields.add(FIELD_RAM);
+                fields.add(FIELD_GPU_TEMP);
                 fields.add(FIELD_BATTERY_TEMP);
+                fields.add(FIELD_PROCS);
                 break;
             case MODE_BASIC:
             default:

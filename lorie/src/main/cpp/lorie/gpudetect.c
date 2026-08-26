@@ -80,6 +80,18 @@ static struct {
     int cpuCores;
     char androidVersion[32];
     int androidSdk;
+
+    // Extended system info
+    char board[128];
+    char hardware[128];
+    char deviceModel[128];
+    char manufacturer[128];
+    char gpuSysfsModel[256];
+    long ramTotalKB;
+    long ramAvailKB;
+    int cpuFreqMaxKHz;
+    int cpuFreqCurKHz;
+    int gpuTempMilliC;
 } gd = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .vulkanError = "",
@@ -307,6 +319,74 @@ done:
 }
 
 // ---------------------------------------------------------------------------
+// System info readers (live, re-readable)
+// ---------------------------------------------------------------------------
+
+static long gdReadFileInt(const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) return -1;
+    long val = -1;
+    fscanf(f, "%ld", &val);
+    fclose(f);
+    return val;
+}
+
+static void gdReadMemInfo(long* totalKB, long* availKB) {
+    FILE* f = fopen("/proc/meminfo", "r");
+    if (!f) { *totalKB = *availKB = 0; return; }
+    char line[256];
+    *totalKB = *availKB = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "MemTotal: %ld kB", totalKB) == 1) continue;
+        if (sscanf(line, "MemAvailable: %ld kB", availKB) == 1) break;
+    }
+    fclose(f);
+}
+
+static void gdReadCpuFreq(int* maxKHz, int* curKHz) {
+    *maxKHz = (int) gdReadFileInt("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq");
+    *curKHz = (int) gdReadFileInt("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
+}
+
+static void gdReadGpuTemp(int* milliC) {
+    // Try common thermal zone paths for GPU
+    const char* paths[] = {
+        "/sys/class/thermal/thermal_zone0/temp",
+        "/sys/class/thermal/thermal_zone1/temp",
+        "/sys/class/kgsl/kgsl-3d0/temp",
+        NULL
+    };
+    for (int i = 0; paths[i]; i++) {
+        long v = gdReadFileInt(paths[i]);
+        if (v > 0) { *milliC = (int) v; return; }
+    }
+    *milliC = -1;
+}
+
+static void gdReadGpuSysfs(char* model, size_t len) {
+    const char* paths[] = {
+        "/sys/class/kgsl/kgsl-3d0/gpu_model",
+        "/sys/class/kgsl/kgsl-3d0/gpu_id",
+        "/sys/class/misc/mali0/device/gpuinfo",
+        NULL
+    };
+    for (int i = 0; paths[i]; i++) {
+        FILE* f = fopen(paths[i], "r");
+        if (f) {
+            if (fgets(model, (int)len, f)) {
+                // strip newline
+                size_t sl = strlen(model);
+                if (sl > 0 && model[sl-1] == '\n') model[sl-1] = 0;
+                fclose(f);
+                return;
+            }
+            fclose(f);
+        }
+    }
+    model[0] = 0;
+}
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -333,8 +413,28 @@ void gpuDetectRun(void) {
             gd.androidSdk = len > 0 ? atoi(value) : 0;
         }
 
+        // Extended system info
+        char value[PROP_VALUE_MAX] = {0};
+        if (!gd.board[0]) {
+            if (__system_property_get("ro.product.board", value) > 0)
+                strlcpy(gd.board, value, sizeof(gd.board));
+            if (__system_property_get("ro.hardware", value) > 0)
+                strlcpy(gd.hardware, value, sizeof(gd.hardware));
+            if (__system_property_get("ro.product.model", value) > 0)
+                strlcpy(gd.deviceModel, value, sizeof(gd.deviceModel));
+            if (__system_property_get("ro.product.manufacturer", value) > 0)
+                strlcpy(gd.manufacturer, value, sizeof(gd.manufacturer));
+        }
+        gdReadGpuSysfs(gd.gpuSysfsModel, sizeof(gd.gpuSysfsModel));
+
         gd.ran = true;
     }
+
+    // Live data — always refresh (not gated by ran flag)
+    gdReadMemInfo(&gd.ramTotalKB, &gd.ramAvailKB);
+    gdReadCpuFreq(&gd.cpuFreqMaxKHz, &gd.cpuFreqCurKHz);
+    gdReadGpuTemp(&gd.gpuTempMilliC);
+
     pthread_mutex_unlock(&gd.lock);
 }
 
@@ -385,8 +485,14 @@ int gpuDetectGetJson(char* out, size_t outSize) {
       gd.eglVersion, gd.eglVendor, gd.eglClientApis, gd.eglExtensions);
     P(",\"gles\":{\"renderer\":\"%s\",\"vendor\":\"%s\",\"version\":\"%s\",\"glsl\":\"%s\",\"extensions\":\"%s\"}",
       gd.glRenderer, gd.glVendor, gd.glVersion, gd.glslVersion, gd.glExtensions);
-    P(",\"cpu\":{\"arch\":\"%s\",\"cores\":%d},\"android\":{\"version\":\"%s\",\"sdk\":%d}}",
-      gd.cpuArch, gd.cpuCores, gd.androidVersion, gd.androidSdk);
+    P(",\"cpu\":{\"arch\":\"%s\",\"cores\":%d,\"maxFreqKHz\":%d,\"curFreqKHz\":%d}",
+      gd.cpuArch, gd.cpuCores, gd.cpuFreqMaxKHz, gd.cpuFreqCurKHz);
+    P(",\"android\":{\"version\":\"%s\",\"sdk\":%d}", gd.androidVersion, gd.androidSdk);
+    P(",\"device\":{\"board\":\"%s\",\"hardware\":\"%s\",\"model\":\"%s\",\"manufacturer\":\"%s\",\"gpuSysfs\":\"%s\"}",
+      gd.board, gd.hardware, gd.deviceModel, gd.manufacturer, gd.gpuSysfsModel);
+    P(",\"memory\":{\"totalKB\":%ld,\"availKB\":%ld,\"usedKB\":%ld}",
+      gd.ramTotalKB, gd.ramAvailKB, gd.ramTotalKB - gd.ramAvailKB);
+    P(",\"gpu\":{\"tempMilliC\":%d}}", gd.gpuTempMilliC);
 #undef P
 
     pthread_mutex_unlock(&gd.lock);

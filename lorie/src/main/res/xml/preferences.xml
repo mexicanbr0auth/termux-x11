@@ -38,6 +38,9 @@
         <Preference app:key="openSessionsManager" app:title="@string/lorie_pref_open_sessions_manager">
             <intent android:targetClass="com.termux.x11.SessionsActivity" />
         </Preference>
+        <Preference app:key="openTaskManager" app:title="@string/lorie_pref_task_manager">
+            <intent android:targetClass="com.termux.x11.TaskManagerActivity" />
+        </Preference>
     </PreferenceScreen>
     <PreferenceScreen app:key="output">
         <ListPreference app:key="displayResolutionMode" app:defaultValue="native" app:entries="@array/displayResolutionVariants" app:entryValues="@array/displayResolutionVariants"  />

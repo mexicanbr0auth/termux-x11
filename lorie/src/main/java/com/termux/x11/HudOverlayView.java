@@ -20,10 +20,12 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.x11.utils.HudConfig;
+import com.termux.x11.utils.SystemInfoHelper;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Fork: real on-screen performance HUD, drawn over the LorieView surface.
@@ -120,10 +122,10 @@ public class HudOverlayView extends View {
         for (String field : fields) {
             switch (field) {
                 case HudConfig.FIELD_FPS:
-                    lines.append("FPS: ").append(String.format(java.util.Locale.US, "%.1f", LorieView.getRendererFps())).append('\n');
+                    lines.append("FPS: ").append(String.format(Locale.US, "%.1f", LorieView.getRendererFps())).append('\n');
                     break;
                 case HudConfig.FIELD_FRAMETIME:
-                    lines.append("Frame: ").append(String.format(java.util.Locale.US, "%.1f ms", LorieView.getRendererAvgFrameMs())).append('\n');
+                    lines.append("Frame: ").append(String.format(Locale.US, "%.1f ms", LorieView.getRendererAvgFrameMs())).append('\n');
                     break;
                 case HudConfig.FIELD_BACKEND:
                     lines.append("GPU: ").append(LorieView.getRendererBackendName()).append('\n');
@@ -142,8 +144,21 @@ public class HudOverlayView extends View {
                 case HudConfig.FIELD_CPU:
                     sampleCpuUsage();
                     if (cpuUsagePercent >= 0)
-                        lines.append("CPU: ").append(String.format(java.util.Locale.US, "%.0f%%", cpuUsagePercent)).append('\n');
+                        lines.append("CPU: ").append(String.format(Locale.US, "%.0f%%", cpuUsagePercent)).append('\n');
                     break;
+                case HudConfig.FIELD_CPU_FREQ: {
+                    int freq = SystemInfoHelper.getCpuFreqKHz();
+                    int maxFreq = SystemInfoHelper.getCpuFreqMaxKHz();
+                    if (freq > 0)
+                        lines.append("Freq: ").append(freq / 1000).append('/').append(maxFreq / 1000).append(" MHz").append('\n');
+                    break;
+                }
+                case HudConfig.FIELD_CPU_TEMP: {
+                    int temp = SystemInfoHelper.getCpuTempMilliC();
+                    if (temp > 0)
+                        lines.append("CPU temp: ").append(String.format(Locale.US, "%d°C", temp / 1000)).append('\n');
+                    break;
+                }
                 case HudConfig.FIELD_RAM: {
                     ActivityManager am = (ActivityManager) getContext().getSystemService(Context.ACTIVITY_SERVICE);
                     ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
@@ -156,8 +171,20 @@ public class HudOverlayView extends View {
                 case HudConfig.FIELD_BATTERY_TEMP:
                     sampleBatteryTemp();
                     if (batteryTemp >= 0)
-                        lines.append("Batt: ").append(String.format(java.util.Locale.US, "%.1f°C", batteryTemp)).append('\n');
+                        lines.append("Batt: ").append(String.format(Locale.US, "%.1f°C", batteryTemp)).append('\n');
                     break;
+                case HudConfig.FIELD_GPU_TEMP: {
+                    int gpuTemp = SystemInfoHelper.getGpuTempMilliC();
+                    if (gpuTemp > 0)
+                        lines.append("GPU: ").append(String.format(Locale.US, "%d°C", gpuTemp / 1000)).append('\n');
+                    break;
+                }
+                case HudConfig.FIELD_PROCS: {
+                    int count = SystemInfoHelper.getProcessCount();
+                    if (count > 0)
+                        lines.append("Procs: ").append(count).append('\n');
+                    break;
+                }
                 default:
                     break;
             }
