@@ -17,20 +17,29 @@ public class HudConfigTest {
     }
 
     @Test
-    public void advancedModeIncludesCpuAndRamButNoBatteryTemp() {
+    public void advancedModeIncludesCpuFreqAndGpuButNoCpuTemp() {
         List<String> fields = HudConfig.fieldsForMode(HudConfig.MODE_ADVANCED);
         assertTrue(fields.contains(HudConfig.FIELD_FPS));
         assertTrue(fields.contains(HudConfig.FIELD_FRAMETIME));
         assertTrue(fields.contains(HudConfig.FIELD_BACKEND));
         assertTrue(fields.contains(HudConfig.FIELD_CPU));
+        assertTrue(fields.contains(HudConfig.FIELD_CPU_FREQ));
         assertTrue(fields.contains(HudConfig.FIELD_RAM));
-        assertFalse(fields.contains(HudConfig.FIELD_BATTERY_TEMP));
+        assertTrue(fields.contains(HudConfig.FIELD_GPU_TEMP));
+        assertTrue(fields.contains(HudConfig.FIELD_BATTERY_TEMP));
+        assertFalse(fields.contains(HudConfig.FIELD_CPU_TEMP));
+        assertFalse(fields.contains(HudConfig.FIELD_PROCS));
     }
 
     @Test
-    public void gamingModeIsCompactAndShowsTemperature() {
+    public void gamingModeShowsPerfFieldsNoRam() {
         List<String> fields = HudConfig.fieldsForMode(HudConfig.MODE_GAMING);
-        assertEquals(4, fields.size());
+        assertEquals(6, fields.size());
+        assertTrue(fields.contains(HudConfig.FIELD_FPS));
+        assertTrue(fields.contains(HudConfig.FIELD_FRAMETIME));
+        assertTrue(fields.contains(HudConfig.FIELD_BACKEND));
+        assertTrue(fields.contains(HudConfig.FIELD_CPU_FREQ));
+        assertTrue(fields.contains(HudConfig.FIELD_GPU_TEMP));
         assertTrue(fields.contains(HudConfig.FIELD_BATTERY_TEMP));
         assertFalse(fields.contains(HudConfig.FIELD_RAM));
     }
@@ -41,7 +50,9 @@ public class HudConfigTest {
         assertTrue(fields.containsAll(List.of(
                 HudConfig.FIELD_FPS, HudConfig.FIELD_FRAMETIME, HudConfig.FIELD_BACKEND,
                 HudConfig.FIELD_RESOLUTION, HudConfig.FIELD_TOTAL_FRAMES, HudConfig.FIELD_CPU,
-                HudConfig.FIELD_RAM, HudConfig.FIELD_BATTERY_TEMP)));
+                HudConfig.FIELD_CPU_FREQ, HudConfig.FIELD_CPU_TEMP,
+                HudConfig.FIELD_RAM, HudConfig.FIELD_GPU_TEMP, HudConfig.FIELD_BATTERY_TEMP,
+                HudConfig.FIELD_PROCS)));
     }
 
     @Test
