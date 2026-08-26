@@ -113,4 +113,99 @@
         <item>left</item>
         <item>right</item>
     </string-array>
+
+    <!-- Fork: rendering / performance / HUD arrays.
+         Values must stay in sync with RenderBackendPolicy.java and lorie.h enums. -->
+    <string-array name="renderBackendEntries">
+        <item>Auto (recommended)</item>
+        <item>Native (zero-copy GPU)</item>
+        <item>OpenGL ES</item>
+        <item>Vulkan (detection only)</item>
+        <item>Software (fallback)</item>
+    </string-array>
+    <string-array name="renderBackendValues">
+        <item>auto</item>
+        <item>native</item>
+        <item>gles</item>
+        <item>vulkan</item>
+        <item>software</item>
+    </string-array>
+    <string-array name="perfProfileEntries">
+        <item>Balanced</item>
+        <item>Performance</item>
+        <item>Extreme</item>
+        <item>Battery saver</item>
+        <item>Custom</item>
+    </string-array>
+    <string-array name="perfProfileValues">
+        <item>balanced</item>
+        <item>performance</item>
+        <item>extreme</item>
+        <item>battery</item>
+        <item>custom</item>
+    </string-array>
+    <string-array name="framePacingEntries">
+        <item>Auto (choreographer)</item>
+        <item>VSync (driver)</item>
+        <item>Adaptive</item>
+        <item>Immediate (uncapped)</item>
+    </string-array>
+    <string-array name="framePacingValues">
+        <item>auto</item>
+        <item>vsync</item>
+        <item>adaptive</item>
+        <item>immediate</item>
+    </string-array>
+    <string-array name="fpsLimitEntries">
+        <item>No limit</item>
+        <item>120 FPS</item>
+        <item>90 FPS</item>
+        <item>60 FPS</item>
+        <item>45 FPS</item>
+        <item>30 FPS</item>
+        <item>24 FPS</item>
+    </string-array>
+    <string-array name="fpsLimitValues">
+        <item>off</item>
+        <item>120</item>
+        <item>90</item>
+        <item>60</item>
+        <item>45</item>
+        <item>30</item>
+        <item>24</item>
+    </string-array>
+    <string-array name="hudModeEntries">
+        <item>Basic (FPS)</item>
+        <item>Advanced</item>
+        <item>Gaming</item>
+        <item>Diagnostics</item>
+    </string-array>
+    <string-array name="hudModeValues">
+        <item>basic</item>
+        <item>advanced</item>
+        <item>gaming</item>
+        <item>diagnostics</item>
+    </string-array>
+    <string-array name="hudPositionEntries">
+        <item>Top left</item>
+        <item>Top right</item>
+        <item>Bottom left</item>
+        <item>Bottom right</item>
+    </string-array>
+    <string-array name="hudPositionValues">
+        <item>topLeft</item>
+        <item>topRight</item>
+        <item>bottomLeft</item>
+        <item>bottomRight</item>
+    </string-array>
+    <string-array name="hudSizeEntries">
+        <item>Small</item>
+        <item>Medium</item>
+        <item>Large</item>
+    </string-array>
+    <string-array name="hudSizeValues">
+        <item>small</item>
+        <item>medium</item>
+        <item>large</item>
+    </string-array>
 </resources>

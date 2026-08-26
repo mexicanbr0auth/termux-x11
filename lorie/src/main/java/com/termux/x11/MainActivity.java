@@ -77,6 +77,8 @@ import com.termux.x11.input.InputStub;
 import com.termux.x11.input.TouchInputHandler;
 import com.termux.x11.utils.ImeHeightProvider;
 import com.termux.x11.utils.KeyInterceptor;
+import com.termux.x11.utils.ProfileStore;
+import com.termux.x11.utils.Presets;
 import com.termux.x11.utils.TermuxX11ExtraKeys;
 import com.termux.x11.utils.X11ToolbarViewPager;
 
@@ -266,6 +268,15 @@ public class MainActivity extends AppCompatActivity {
 
         initStylusAuxButtons();
         initMouseAuxButtons();
+
+        // HUD Controls panel (floating profile switcher)
+        hudControlsView = new HudControlsView(this);
+        ((FrameLayout) findViewById(android.R.id.content)).addView(hudControlsView,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.END | Gravity.CENTER_VERTICAL));
+        hudControlsView.refreshVisibility();
 
         if (SDK_INT >= VERSION_CODES.TIRAMISU
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PERMISSION_GRANTED
@@ -619,6 +630,15 @@ public class MainActivity extends AppCompatActivity {
         if ("additionalKbdVisible".equals(key))
             return;
 
+        // Fork: preset/session switches apply concrete preference values before the regular
+        // re-apply pass runs, so everything below picks the new values up in one shot.
+        if ("gameMode".equals(key)) {
+            applyGameMode(prefs.gameMode.get());
+            return; // applyGameMode triggers onPreferencesChangedCallback itself
+        }
+        if ("perfProfile".equals(key))
+            Presets.applyPerformanceProfile(prefs.get(), prefs.perfProfile.get());
+
         handler.removeCallbacks(this::onPreferencesChangedCallback);
         handler.postDelayed(this::onPreferencesChangedCallback, 100);
     }
@@ -658,6 +678,10 @@ public class MainActivity extends AppCompatActivity {
         showMouseAuxButtons(prefs.showMouseHelper.get());
         showStylusAuxButtons(prefs.showStylusClickOverride.get());
 
+        updateHudOverlay();
+        if (hudControlsView != null)
+            hudControlsView.refreshVisibility();
+
         getTerminalToolbarViewPager().setAlpha(isInPictureInPictureMode ? 0.f : ((float) prefs.opacityEKBar.get())/100);
 
         lorieView.requestLayout();
@@ -680,6 +704,85 @@ public class MainActivity extends AppCompatActivity {
         orientationListener.enable();
         setTerminalToolbarView();
         getLorieView().requestFocus();
+
+        if (hudControlsView != null)
+            hudControlsView.refreshVisibility();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (hudControlsView != null) {
+            if (requestCode == 1001)
+                hudControlsView.onExportResult(resultCode, data);
+            else if (requestCode == 1002)
+                hudControlsView.onImportResult(resultCode, data);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Fork: performance HUD and Game Mode.
+    // -----------------------------------------------------------------------
+
+    private HudOverlayView hudOverlay = null;
+    private HudControlsView hudControlsView = null;
+    private static final String GAME_MODE_SNAPSHOT_PROFILE = "_pre_gamemode";
+
+    /** Attaches/detaches and reconfigures the real-measurements HUD overlay over the surface. */
+    private void updateHudOverlay() {
+        ViewGroup frame = findViewById(R.id.frame);
+        boolean enabled = prefs.hudEnabled.get() && !isInPictureInPictureMode;
+        if (enabled) {
+            if (hudOverlay == null) {
+                hudOverlay = new HudOverlayView(this);
+                frame.addView(hudOverlay, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+            hudOverlay.configure(prefs.hudMode.get(), prefs.hudPosition.get(),
+                    prefs.hudSize.get(), prefs.hudTransparency.get());
+            hudOverlay.start();
+        } else if (hudOverlay != null) {
+            hudOverlay.stop();
+            ViewGroup parent = (ViewGroup) hudOverlay.getParent();
+            if (parent != null)
+                parent.removeView(hudOverlay);
+            hudOverlay = null;
+        }
+    }
+
+    /** Shared profile storage for sessions and the Game Mode snapshot. */
+    public static ProfileStore getProfileStore() {
+        return new ProfileStore(new java.io.File(getInstance().getFilesDir(), "profiles"));
+    }
+
+    /**
+     * Game Mode applies a concrete preset of real settings; the previous values are snapshotted
+     * into a hidden profile so switching it off restores exactly what was configured before.
+     */
+    private void applyGameMode(boolean enable) {
+        ProfileStore store = getProfileStore();
+        try {
+            if (enable && !store.exists(GAME_MODE_SNAPSHOT_PROFILE))
+                store.save(GAME_MODE_SNAPSHOT_PROFILE, Presets.captureCurrent(prefs.get()));
+
+            if (enable) {
+                prefs.get().edit()
+                        .putBoolean("fullscreen", true)
+                        .putString("screenIdleTimeout", "never")
+                        .putBoolean("pointerCapture", true)
+                        .putBoolean("showAdditionalKbd", false)
+                        .putString("framePacing", "auto")
+                        .putString("fpsLimit", "off")
+                        .commit();
+            } else {
+                Presets.applySession(prefs.get(), store.load(GAME_MODE_SNAPSHOT_PROFILE));
+                store.delete(GAME_MODE_SNAPSHOT_PROFILE);
+            }
+        } catch (Exception e) {
+            Log.e("MainActivity", "Game Mode switch failed", e);
+        }
+        handler.removeCallbacks(this::onPreferencesChangedCallback);
+        handler.postDelayed(this::onPreferencesChangedCallback, 100);
     }
 
     @Override

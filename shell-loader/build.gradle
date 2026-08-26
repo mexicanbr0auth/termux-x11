@@ -7,6 +7,9 @@ else
     apply plugin: 'com.android.application'
 
 android.namespace 'com.termux.x11.shell_loader'
+// The blanket kotlin-stdlib exclusion below breaks the lint-vital classpath
+// (kotlin.enums.EnumEntriesKt), so release builds skip lint analysis.
+android.lint.checkReleaseBuilds false
 android.defaultConfig.minSdkVersion 24
 android.compileSdkVersion 34
 android.buildTypes.debug.signingConfig null

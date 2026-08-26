@@ -19,12 +19,14 @@
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <android/log.h>
 #include <media/NdkImageReader.h>
 #include <dlfcn.h>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -221,28 +223,35 @@ static ANativeWindow* createDefaultWindow(JNIEnv* env) {
     return ANativeWindow_fromSurface(env, surface);
 }
 
+// Fork: live rendering statistics (read by the HUD from the UI thread) and backend/pacing
+// setters reachable through JNI. Defined before Renderer::init/initThread, which register
+// and consult primaryRenderer.
+static pthread_mutex_t statsMutex = PTHREAD_MUTEX_INITIALIZER;
+static lorie_render_stats renderStats = {};
+static Renderer* primaryRenderer = nullptr; // The one LorieView instance owning the display.
+
 void* Renderer::initThread() {
     if (jvm->AttachCurrentThread(&rendererEnv, nullptr) != JNI_OK) {
         log("Failed to attach renderer thread to JVM");
         return nullptr;
     }
 
+    pthread_setname_np(pthread_self(), "LorieRendererThread");
+
+    // Fork: explicit Software mode skips GPU driver initialisation entirely.
+    if (backendMode == LORIE_RENDERER_SOFTWARE)
+        return enterSoftwareMode("requested by user settings");
+
     EGLint major, minor;
     EGLint numConfigs;
     EGLint *const alphaAttrib = &configAttribs[11];
 
-    pthread_setname_np(pthread_self(), "LorieRendererThread");
-
-    xorg_list_init(&addedBuffers);
-    xorg_list_init(&buffers);
-    xorg_list_init(&removedBuffers);
-
     egl_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (egl_display == EGL_NO_DISPLAY)
-        return printEglError("Got no EGL display", __LINE__);
+        return enterSoftwareMode("got no EGL display");
 
     if (eglInitialize(egl_display, &major, &minor) != EGL_TRUE)
-        return printEglError("Unable to initialize EGL", __LINE__);
+        return enterSoftwareMode("unable to initialize EGL");
 
     log("Xlorie: Initialized EGL version %d.%d\n", major, minor);
     eglBindAPI(EGL_OPENGL_ES_API);
@@ -250,11 +259,11 @@ void* Renderer::initThread() {
     if (eglChooseConfig(egl_display, configAttribs, &cfg, 1, &numConfigs) != EGL_TRUE &&
         (*alphaAttrib = 8) &&
         eglChooseConfig(egl_display, configAttribs, &cfg, 1, &numConfigs) != EGL_TRUE)
-        return printEglError("eglChooseConfig failed", __LINE__);
+        return enterSoftwareMode("eglChooseConfig failed");
 
     ctx = eglCreateContext(egl_display, cfg, nullptr, ctxattribs);
     if (ctx == EGL_NO_CONTEXT)
-        return printEglError("eglCreateContext failed", __LINE__);
+        return enterSoftwareMode("eglCreateContext failed");
 
     win = defaultWin = createDefaultWindow(rendererEnv);
     if (!defaultWin)
@@ -265,7 +274,18 @@ void* Renderer::initThread() {
     sfc = defaultSfc = eglCreateWindowSurface(egl_display, cfg, win, nullptr);
 
     eglMakeCurrent(egl_display, sfc, sfc, ctx);
-    eglSwapInterval(egl_display, 0);
+    applyFramePacing();
+
+    gpudetectSetGlInfo(
+            eglQueryString(egl_display, EGL_VERSION),
+            eglQueryString(egl_display, EGL_VENDOR),
+            eglQueryString(egl_display, EGL_CLIENT_APIS),
+            eglQueryString(egl_display, EGL_EXTENSIONS),
+            (const char*) glGetString(GL_RENDERER),
+            (const char*) glGetString(GL_VENDOR),
+            (const char*) glGetString(GL_VERSION),
+            (const char*) glGetString(GL_SHADING_LANGUAGE_VERSION),
+            (const char*) glGetString(GL_EXTENSIONS));
 
     g_texture_program = createProgram(vertexShaderSrc, fragmentShaderSrc);
     if (!g_texture_program)
@@ -292,12 +312,19 @@ void Renderer::init(JNIEnv* env) {
     if (ctx)
         return;
 
+    primaryRenderer = this;
     env->GetJavaVM(&jvm);
     jclass clazz = env->FindClass("com/termux/x11/LorieView");
     lorieViewClass = (jclass) env->NewGlobalRef(clazz);
     setRendererViewportMethod = env->GetStaticMethodID(lorieViewClass, "setRendererViewport", "(IIIIFFFF)V");
 
     pthread_mutex_init(&stateLock, nullptr);
+
+    // Initialised here rather than on the renderer thread so the software fallback path
+    // (which skips most of initThread) still sees valid lists.
+    xorg_list_init(&addedBuffers);
+    xorg_list_init(&buffers);
+    xorg_list_init(&removedBuffers);
 
     // Created once, never recreated; only the fd is (re)sent to the X server whenever it (re)connects.
     pthread_condattr_t cond_attr;
@@ -321,7 +348,8 @@ void Renderer::init(JNIEnv* env) {
 }
 
 void Renderer::destroy() {
-    if (!ctx)
+    // Fork: in software mode ctx is never created, so the thread handle is the "initialized" mark.
+    if (!ctx && !thread)
         return; // never initialized, or already destroyed
 
     pthread_mutex_lock(&stateLock);
@@ -526,6 +554,87 @@ void rendererTestCapabilities(int* legacy_drawing, int* gpu_present_disabled) {
     scratch.testCapabilities(legacy_drawing, gpu_present_disabled);
 }
 
+// ---------------------------------------------------------------------------
+// Fork: live rendering statistics (read by the HUD from the UI thread) and
+// backend/pacing setters reachable through JNI.
+// ---------------------------------------------------------------------------
+
+static const char* backendDisplayName(int mode, bool software) {
+    if (software)
+        return "Software";
+    switch (mode) {
+        case LORIE_RENDERER_NATIVE: return "Native (GLES2)";
+        case LORIE_RENDERER_GLES: return "OpenGL ES";
+        case LORIE_RENDERER_VULKAN: return "Vulkan"; // detection/diagnostics only, see FORK.md
+        case LORIE_RENDERER_SOFTWARE: return "Software";
+        default: return "Auto (GLES2)";
+    }
+}
+
+static int64_t nowNs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t) ts.tv_sec * 1000000000ll + ts.tv_nsec;
+}
+
+static void recordFrame(float frameMs, int backendMode_, bool softwareActive_) {
+    static float emaMs = 0.f;
+    static unsigned windowFrames = 0;
+    static int64_t windowStartNs = 0;
+    int64_t now = nowNs();
+
+    emaMs = emaMs <= 0.f ? frameMs : emaMs * 0.9f + frameMs * 0.1f;
+    windowFrames++;
+
+    pthread_mutex_lock(&statsMutex);
+    if (!windowStartNs)
+        windowStartNs = now - 1;
+    int64_t windowMs = (now - windowStartNs) / 1000000ll;
+    if (windowMs >= 500) {
+        renderStats.fps = (float) windowFrames * 1000.f / (float) windowMs;
+        renderStats.avgFrameMs = emaMs;
+        renderStats.totalFrames += windowFrames;
+        renderStats.backend = backendMode_;
+        renderStats.softwareActive = softwareActive_;
+        snprintf(renderStats.backendName, sizeof(renderStats.backendName), "%s",
+                 backendDisplayName(backendMode_, softwareActive_));
+        windowFrames = 0;
+        windowStartNs = now;
+    }
+    pthread_mutex_unlock(&statsMutex);
+}
+
+void lorieGetRenderStats(lorie_render_stats* out) {
+    if (!out)
+        return;
+    pthread_mutex_lock(&statsMutex);
+    *out = renderStats;
+    pthread_mutex_unlock(&statsMutex);
+}
+
+void rendererSetBackend(int backend) { if (primaryRenderer) primaryRenderer->setBackend(backend); }
+void rendererSetFramePacing(int mode) { if (primaryRenderer) primaryRenderer->setFramePacing(mode); }
+void rendererSetFpsLimit(int fps) { if (primaryRenderer) primaryRenderer->setFpsLimit(fps); }
+
+void Renderer::setBackend(int mode) {
+    log("rendererSetBackend %d", mode);
+    backendMode = mode;
+}
+
+void Renderer::setFramePacing(int mode) {
+    log("rendererSetFramePacing %d", mode);
+    pthread_mutex_lock(&stateLock);
+    framePacingMode = mode;
+    pacingChanged = true;
+    pthread_cond_signal(stateCond);
+    pthread_mutex_unlock(&stateLock);
+}
+
+void Renderer::setFpsLimit(int fps) {
+    log("rendererSetFpsLimit %d", fps);
+    fpsLimit = fps < 0 ? 0 : fps;
+}
+
 void Renderer::setSharedState(struct lorie_shared_server_state* newState) {
     pthread_mutex_lock(&stateLock);
     pendingState = newState;
@@ -692,7 +801,7 @@ void Renderer::refreshContext() {
         return vprintEglError("eglMakeCurrent failed", __LINE__);
     }
 
-    eglSwapInterval(egl_display, 0);
+    applyFramePacing();
 
     // We should redraw image at least once right after surface change
     if (state)
@@ -866,6 +975,7 @@ void Renderer::redrawLocked(bool* waitingForBuffers) {
     float xfactor = 1.f;
     const LorieBuffer_Desc *desc = nullptr;
     EGLSync fence;
+    int64_t frameStartNs = nowNs(); // Fork: HUD frame-time accounting.
 
     // Early returns below skip the applyPendingGpuCopiesLocked() call further down, which would
     // stall copies queued for windows unrelated to root while root itself isn't ready yet.
@@ -1013,7 +1123,10 @@ void Renderer::redrawLocked(bool* waitingForBuffers) {
         __atomic_store_n(&state->gpuCopyQueue.completedSerial, gpuCopySerial, __ATOMIC_RELEASE);
         notifyGpuCopyDone();
     }
-    state->waitForNextFrame = true;
+    // Fork: AUTO keeps the original choreographer-gated pacing; VSYNC/ADAPTIVE rely on
+    // eglSwapInterval(1) and IMMEDIATE runs damage-driven without any vsync gate.
+    if (framePacingMode == LORIE_PACING_AUTO)
+        state->waitForNextFrame = true;
     lorie_mutex_unlock(&state->lock, &state->lockingPid);
 
     if (eglSwapBuffers(egl_display, sfc) != EGL_TRUE)
@@ -1030,6 +1143,230 @@ void Renderer::redrawLocked(bool* waitingForBuffers) {
     eglDestroySyncKHR(egl_display, fence);
 
     state->renderedFrames++;
+
+    // Fork: HUD statistics measure the actual work; the FPS cap sleeps afterwards so the
+    // deliberate pacing delay never inflates the reported frame time.
+    recordFrame((float) (nowNs() - frameStartNs) / 1000000.f, backendMode, softwareActive);
+    limitFrameRate();
+}
+
+// Applies the user's frame pacing preference to the current surface. Must be called on the
+// renderer thread with the surface current.
+void Renderer::applyFramePacing() {
+    if (softwareActive || egl_display == EGL_NO_DISPLAY || sfc == EGL_NO_SURFACE)
+        return;
+    int interval;
+    switch (framePacingMode) {
+        case LORIE_PACING_VSYNC:
+        case LORIE_PACING_ADAPTIVE:
+            interval = 1; // driver-paced: block in swap until the display's vsync
+            break;
+        default:
+            interval = 0; // AUTO keeps choreographer gating, IMMEDIATE is uncapped
+            break;
+    }
+    log("applyFramePacing mode %d -> swapInterval %d", framePacingMode, interval);
+    eglSwapInterval(egl_display, interval);
+    pacingChanged = false;
+}
+
+// Blocks until the next frame is due when an FPS cap is set. With ADAPTIVE pacing Java passes
+// half of the real display refresh rate as the default limit, so no refresh-rate knowledge is
+// needed on this side.
+void Renderer::limitFrameRate() {
+    int limit = fpsLimit;
+    if (!limit)
+        return;
+
+    int64_t now = nowNs();
+    static int64_t nextDeadline = 0;
+    if (!nextDeadline || now > nextDeadline + 100000000ll) {
+        // First frame or we fell far behind: restart the schedule instead of burst-catching-up.
+        nextDeadline = now + 1000000000ll / limit;
+        return;
+    }
+    struct timespec ts = {
+        .tv_sec = (__time_t) (nextDeadline / 1000000000ll),
+        .tv_nsec = (long) (nextDeadline % 1000000000ll),
+    };
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
+    nextDeadline += 1000000000ll / limit;
+}
+
+// ---------------------------------------------------------------------------
+// Fork: software rendering fallback.
+//
+// Used when the user picks the Software backend explicitly or when EGL/GLES initialisation
+// fails on a device that has no usable GPU driver. The X server side is told (via
+// EVENT_SERVER_CONFIG, see LorieView) to hand out plain memfd-backed pixmaps in this mode,
+// which are always CPU-readable. The picture is blitted into the SurfaceView's buffer with
+// a nearest-neighbour stretch; cursor overlay and zoom/pan are GL-only features and stay
+// unavailable here by design.
+// ---------------------------------------------------------------------------
+
+void* Renderer::enterSoftwareMode(const char* reason) {
+    loge("Switching to software rendering fallback: %s", reason);
+    softwareActive = true;
+    recordFrame(0.f, backendMode, true); // publish backend name immediately for the HUD
+    return softwareLoop();
+}
+
+bool Renderer::softwareShouldWait() {
+    bool buffersChanged;
+    pthread_spin_lock(&bufferLock);
+    buffersChanged = !xorg_list_is_empty(&addedBuffers) || !xorg_list_is_empty(&removedBuffers);
+    pthread_spin_unlock(&bufferLock);
+    if (buffersChanged || stateChanged || windowChanged)
+        // Pending changes may bring the missing buffer, process them before waiting again.
+        return false;
+
+    if (!state || !state->surfaceAvailable || softwareWaitingForBuffers)
+        return true;
+
+    // Cursor updates alone cannot be drawn without GL; ignore them to avoid busy-spinning.
+    if (state->drawRequested)
+        return false;
+
+    return true;
+}
+
+void* Renderer::softwareLoop() {
+    LorieBuffer* buf;
+
+    while (!stopping) {
+        pthread_mutex_lock(&stateLock);
+        while (!stopping && softwareShouldWait())
+            pthread_cond_wait(stateCond, &stateLock);
+        if (stopping)
+            break;
+
+        if (stateChanged) {
+            struct lorie_shared_server_state* oldState = nullptr;
+            if (state && pendingState != state)
+                oldState = state;
+
+            state = pendingState;
+            pendingState = nullptr;
+            stateChanged = false;
+            softwareWaitingForBuffers = false;
+
+            if (state)
+                state->surfaceAvailable = win != defaultWin && win != nullptr;
+        }
+
+        if (windowChanged) {
+            if (win && win != defaultWin)
+                ANativeWindow_release(win);
+            win = pendingWin ? pendingWin : defaultWin;
+            pendingWin = nullptr;
+            windowChanged = FALSE;
+            if (state)
+                state->surfaceAvailable = win != defaultWin && win != nullptr;
+        }
+
+        pthread_spin_lock(&bufferLock);
+        while ((buf = LorieBufferList_first(&addedBuffers))) {
+            // No GL attachment needed on the CPU path, just move it into the searchable list.
+            LorieBuffer_removeFromList(buf);
+            LorieBuffer_addToList(buf, &buffers);
+            softwareWaitingForBuffers = false;
+        }
+        pthread_spin_unlock(&bufferLock);
+
+        pthread_cond_signal(&stateChangeFinishCond);
+        pthread_mutex_unlock(&stateLock);
+
+        int64_t frameStartNs = nowNs();
+        if (state && state->surfaceAvailable && win && win != defaultWin)
+            softwareDraw();
+
+        recordFrame((float) (nowNs() - frameStartNs) / 1000000.f, backendMode, true);
+        limitFrameRate();
+
+        pthread_spin_lock(&bufferLock);
+        while ((buf = LorieBufferList_first(&removedBuffers)))
+            LorieBuffer_release(buf);
+        pthread_spin_unlock(&bufferLock);
+    }
+    pthread_mutex_unlock(&stateLock);
+
+    // Runs on the renderer thread; mirrors threadLoop's teardown minus every GL/EGL touch.
+    removeAllBuffers();
+    pthread_spin_lock(&bufferLock);
+    while ((buf = LorieBufferList_first(&removedBuffers)))
+        LorieBuffer_release(buf);
+    pthread_spin_unlock(&bufferLock);
+
+    if (state) {
+        munmap(state, sizeof(*state));
+        state = nullptr;
+    }
+
+    if (win && win != defaultWin)
+        ANativeWindow_release(win);
+    if (defaultWin)
+        ANativeWindow_release(defaultWin);
+    munmap(stateCond, sizeof(pthread_cond_t));
+    close(stateCondFd);
+
+    jvm->DetachCurrentThread();
+    return nullptr;
+}
+
+void Renderer::softwareDraw() {
+    LorieBuffer* buffer;
+    void* src = nullptr;
+
+    pthread_spin_lock(&bufferLock);
+    buffer = LorieBufferList_findById(&buffers, state->rootWindowTextureID);
+    if (!buffer)
+        buffer = LorieBufferList_findById(&removedBuffers, state->rootWindowTextureID);
+    if (!buffer) {
+        pthread_spin_unlock(&bufferLock);
+        // Same intent as the GL path's waitingForBuffers: stop retrying a draw that cannot
+        // proceed until the buffer of the requested size actually arrives.
+        softwareWaitingForBuffers = true;
+        return;
+    }
+    pthread_spin_unlock(&bufferLock);
+    softwareWaitingForBuffers = false;
+
+    const LorieBuffer_Desc* desc = LorieBuffer_description(buffer);
+    int alignedExpectedW = expectedW - (expectedW % CVT_H_GRANULARITY);
+    if (!expectedW || !expectedH || desc->height != expectedH ||
+        (desc->width != alignedExpectedW && desc->width != expectedW)) {
+        state->drawRequested = FALSE;
+        softwareWaitingForBuffers = true;
+        return;
+    }
+
+    ANativeWindow_Buffer nwb;
+    if (ANativeWindow_lock(win, &nwb, nullptr) != 0) {
+        loge("softwareDraw: ANativeWindow_lock failed");
+        return;
+    }
+
+    if (LorieBuffer_lock(buffer, &src) == 0 && src && nwb.format == WINDOW_FORMAT_RGBA_8888) {
+        // Source rows live at stride granularity (in pixels); only desc->width columns hold data.
+        int dstW = nwb.width, dstH = nwb.height;
+        uint32_t* dstBase = (uint32_t*) nwb.bits;
+        uint32_t* srcBase = (uint32_t*) src;
+        // RGBX source bytes land exactly where RGBA destination expects them.
+        for (int dy = 0; dy < dstH; dy++) {
+            const uint32_t* srcRow = srcBase + (size_t) ((int64_t) dy * desc->height / dstH) * desc->stride;
+            uint32_t* dstRow = dstBase + (size_t) dy * nwb.stride;
+            for (int dx = 0; dx < dstW; dx++)
+                dstRow[dx] = srcRow[(int64_t) dx * desc->width / dstW];
+        }
+    } else
+        loge("softwareDraw: cannot read buffer (lock failed or unexpected window format %d)", nwb.format);
+
+    LorieBuffer_unlock(buffer);
+    ANativeWindow_unlockAndPost(win);
+
+    lorie_mutex_lock(&state->lock, &state->lockingPid);
+    state->drawRequested = FALSE;
+    lorie_mutex_unlock(&state->lock, &state->lockingPid);
 }
 
 bool Renderer::shouldWait(bool *waitingForBuffers) {
@@ -1099,6 +1436,10 @@ void Renderer::threadLoop() {
 
         if (windowChanged)
             refreshContext();
+
+        // Fork: re-apply the user's pacing preference when it changes mid-session.
+        if (pacingChanged)
+            applyFramePacing();
 
         // Attach all pending buffers to GL.
         pthread_spin_lock(&bufferLock);

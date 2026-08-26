@@ -3,11 +3,44 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:android="http://schemas.android.com/apk/res/android">
     <PreferenceScreen app:key="main" app:title="@string/lorie_pref_main">
+        <Preference app:title="@string/lorie_pref_rendering" app:fragment="rendering" />
+        <Preference app:title="@string/lorie_pref_performance" app:fragment="performance" />
+        <Preference app:title="@string/lorie_pref_hud" app:fragment="hud" />
+        <Preference app:title="@string/lorie_pref_sessions" app:fragment="sessions" />
         <Preference app:title="@string/lorie_pref_output" app:fragment="output" />
         <Preference app:title="@string/lorie_pref_pointer" app:fragment="pointer" />
         <Preference app:title="@string/lorie_pref_kbd" app:fragment="kbd" />
         <Preference app:title="@string/lorie_pref_other" app:fragment="other" />
+        <Preference app:key="diagnostics" app:title="@string/lorie_pref_diagnostics">
+            <intent android:targetClass="com.termux.x11.DiagnosticsActivity" />
+        </Preference>
         <Preference app:key="version" app:title="@string/lorie_pref_version" />
+    </PreferenceScreen>
+    <PreferenceScreen app:key="rendering">
+        <ListPreference app:key="renderBackend" app:defaultValue="auto" app:entries="@array/renderBackendEntries" app:entryValues="@array/renderBackendValues" />
+        <SeekBarPreference app:key="renderScale" app:defaultValue="100" app:min="25" android:max="100" app:seekBarIncrement="5" app:showSeekBarValue="true" app:updatesContinuously="true" />
+    </PreferenceScreen>
+    <PreferenceScreen app:key="performance">
+        <ListPreference app:key="perfProfile" app:defaultValue="custom" app:entries="@array/perfProfileEntries" app:entryValues="@array/perfProfileValues" />
+        <SwitchPreferenceCompat app:key="gameMode" app:defaultValue="false" />
+        <ListPreference app:key="framePacing" app:defaultValue="auto" app:entries="@array/framePacingEntries" app:entryValues="@array/framePacingValues" />
+        <ListPreference app:key="fpsLimit" app:defaultValue="off" app:entries="@array/fpsLimitEntries" app:entryValues="@array/fpsLimitValues" />
+    </PreferenceScreen>
+    <PreferenceScreen app:key="hud">
+        <SwitchPreferenceCompat app:key="hudEnabled" app:defaultValue="false" />
+        <ListPreference app:key="hudMode" app:defaultValue="basic" app:entries="@array/hudModeEntries" app:entryValues="@array/hudModeValues" />
+        <ListPreference app:key="hudPosition" app:defaultValue="topLeft" app:entries="@array/hudPositionEntries" app:entryValues="@array/hudPositionValues" />
+        <ListPreference app:key="hudSize" app:defaultValue="medium" app:entries="@array/hudSizeEntries" app:entryValues="@array/hudSizeValues" />
+        <SeekBarPreference app:key="hudTransparency" app:defaultValue="80" app:min="20" android:max="100" app:seekBarIncrement="5" app:showSeekBarValue="true" app:updatesContinuously="true" />
+        <SwitchPreferenceCompat app:key="hudControlsEnabled" app:defaultValue="false" />
+    </PreferenceScreen>
+    <PreferenceScreen app:key="sessions">
+        <Preference app:key="openSessionsManager" app:title="@string/lorie_pref_open_sessions_manager">
+            <intent android:targetClass="com.termux.x11.SessionsActivity" />
+        </Preference>
+        <Preference app:key="openTaskManager" app:title="@string/lorie_pref_task_manager">
+            <intent android:targetClass="com.termux.x11.TaskManagerActivity" />
+        </Preference>
     </PreferenceScreen>
     <PreferenceScreen app:key="output">
         <ListPreference app:key="displayResolutionMode" app:defaultValue="native" app:entries="@array/displayResolutionVariants" app:entryValues="@array/displayResolutionVariants"  />

@@ -426,6 +426,23 @@ void handleLorieEvents(int fd, __unused int ready, __unused void *ignored) {
                 lorieWakeServer();
                 break;
             }
+            case EVENT_SERVER_CONFIG: {
+                // Fork: the app pushed its rendering backend preference. Applied on the server
+                // thread; affects pixmaps created from now on, i.e. after the next resolution
+                // change or client reconnect.
+                auto *copy = (lorieEvent*) calloc(1, sizeof(lorieEvent));
+                memcpy(copy, &e, sizeof(e));
+                QueueWorkProc(+[](__unused ClientPtr pClient, void *closure) -> Bool {
+                    auto *e = (lorieEvent*) closure;
+                    __android_log_print(ANDROID_LOG_DEBUG, "LorieNative", "server config: legacyDrawing=%d gpuPresentDisabled=%d",
+                                        e->serverConfig.legacyDrawing, e->serverConfig.gpuPresentDisabled);
+                    lorieApplyServerConfig(e->serverConfig.legacyDrawing, e->serverConfig.gpuPresentDisabled);
+                    free(e);
+                    return TRUE;
+                }, nullptr, copy);
+                lorieWakeServer();
+                break;
+            }
         }
 
         int n;
